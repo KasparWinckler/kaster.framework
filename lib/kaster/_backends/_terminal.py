@@ -25,9 +25,7 @@ def get_info(info_id, addon_id=""):
 
 def get_profile(addon_id=""):
     entry_dir = (
-        os.path.dirname(os.path.abspath(sys.argv[0]))
-        if sys.argv and sys.argv
-        else os.getcwd()
+        os.path.dirname(os.path.abspath(sys.argv[0])) if sys.argv else os.getcwd()
     )
     parts = [entry_dir, ".profile"]
     if addon_id:
