@@ -1,0 +1,88 @@
+# SPDX-FileCopyrightText: 2026-present Kaspar Winckler
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+import os
+import sys
+
+from . import _routes
+from ._items import Folder, ListItem
+from ._routes import Route, RouteError
+
+_THIRD_PARTY_DIR = os.path.abspath(
+    os.path.join(os.path.dirname(__file__), os.pardir, "_third_party")
+)
+if _THIRD_PARTY_DIR not in sys.path:
+    sys.path.insert(0, _THIRD_PARTY_DIR)
+
+import requests_cache
+
+try:
+    import xbmc
+except ImportError:
+    from ._backends import _terminal as _backend
+else:
+    from ._backends import _kodi as _backend
+
+LOG_DEBUG = _backend.LOG_DEBUG
+LOG_INFO = _backend.LOG_INFO
+LOG_WARNING = _backend.LOG_WARNING
+LOG_ERROR = _backend.LOG_ERROR
+LOG_FATAL = _backend.LOG_FATAL
+LOG_NONE = _backend.LOG_NONE
+
+get_info = _backend.get_info
+get_profile = _backend.get_profile
+get_setting = _backend.get_setting
+set_setting = _backend.set_setting
+log = _backend.log
+notify = _backend.notify
+check_inputstream = _backend.check_inputstream
+run = _backend.run
+
+
+def http_cache(name="http_cache", expire_after=600, cache_control=True, **kwargs):
+    cache_path = os.path.join(get_profile(), name)
+    return requests_cache.CachedSession(
+        cache_name=cache_path,
+        expire_after=expire_after,
+        cache_control=cache_control,
+        **kwargs,
+    )
+
+
+def folder(route_id=None):
+    return _routes.route(_routes.KIND_FOLDER, route_id)
+
+
+def playable(route_id=None):
+    return _routes.route(_routes.KIND_PLAYABLE, route_id)
+
+
+def script(route_id=None):
+    return _routes.route(_routes.KIND_PATH, route_id)
+
+
+__all__ = [
+    "LOG_DEBUG",
+    "LOG_ERROR",
+    "LOG_FATAL",
+    "LOG_INFO",
+    "LOG_NONE",
+    "LOG_WARNING",
+    "Folder",
+    "ListItem",
+    "Route",
+    "RouteError",
+    "check_inputstream",
+    "folder",
+    "get_info",
+    "get_profile",
+    "get_setting",
+    "http_cache",
+    "log",
+    "notify",
+    "playable",
+    "run",
+    "script",
+    "set_setting",
+]
