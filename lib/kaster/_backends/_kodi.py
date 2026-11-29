@@ -62,7 +62,7 @@ def check_inputstream(protocol, drm=None):
 
 
 def _compile_api(instance=None, registry=None):
-    instance = instance or xbmcgui.ListItem()
+    instance = instance or xbmcgui.ListItem(offscreen=True)
     registry = registry or {}
 
     class_name = instance.__class__.__name__
