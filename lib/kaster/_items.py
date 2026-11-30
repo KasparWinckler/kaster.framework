@@ -19,6 +19,12 @@ class ListItem(dict):
             return list_item
         return cls(list_item or {})
 
+    def hls(self, url):
+        return self._adaptive(url, "application/vnd.apple.mpegurl", "hls")
+
+    def mpd(self, url):
+        return self._adaptive(url, "application/dash+xml", "mpd")
+
     @classmethod
     def _format_items(cls, mapping, level=0):
         indent = "  " * level
@@ -37,6 +43,26 @@ class ListItem(dict):
                 lines.append(f"{indent}{label}: {value}")
 
         return lines
+
+    @staticmethod
+    def _check_inputstream(protocol, drm=None):
+        return True
+
+    def _adaptive(self, url, mimetype, protocol, drm=None, properties=None):
+        if not self._check_inputstream(protocol, drm=drm):
+            raise RuntimeError(f"InputStream Adaptive ({protocol}) is not available.")
+
+        self.update(
+            path=url,
+            mimetype=mimetype,
+            contentlookup=False,
+            properties={
+                **(self.get("properties") or {}),
+                "inputstream": "inputstream.adaptive",
+                **(properties or {}),
+            },
+        )
+        return self
 
 
 @dataclass

@@ -4,10 +4,6 @@
 import os
 import sys
 
-from . import _routes
-from ._items import Folder, ListItem
-from ._routes import Route, RouteError
-
 _THIRD_PARTY_DIR = os.path.abspath(
     os.path.join(os.path.dirname(__file__), os.pardir, "_third_party")
 )
@@ -16,12 +12,18 @@ if _THIRD_PARTY_DIR not in sys.path:
 
 import requests_cache
 
+from . import _routes
+from ._items import Folder, ListItem
+from ._routes import Route, RouteError
+
 try:
     import xbmc
 except ImportError:
     from ._backends import _terminal as _backend
 else:
     from ._backends import _kodi as _backend
+
+ListItem._check_inputstream = staticmethod(_backend.check_inputstream)
 
 LOG_DEBUG = _backend.LOG_DEBUG
 LOG_INFO = _backend.LOG_INFO
