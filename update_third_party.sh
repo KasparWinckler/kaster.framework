@@ -19,7 +19,8 @@ python3 -m pip install \
     --platform any \
     --implementation py \
     --abi none \
-    requests-cache
+    requests-cache \
+    ua-generator
 
 echo "Removing metadata and CLI entry points..."
 rm -rf "${TARGET_DIR:?}"/*.dist-info "${TARGET_DIR:?}/bin"
