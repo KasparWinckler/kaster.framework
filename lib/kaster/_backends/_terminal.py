@@ -65,6 +65,11 @@ def notify(message, title=None, icon=None, time=5000, sound=True):
     print(f"[NOTIFY] {heading}: {message}")
 
 
+def get_input(heading="", default="", *args, **kwargs):
+    prompt = f"{heading} [{default}]: " if default else f"{heading}: "
+    return input(prompt).strip() or default
+
+
 def check_inputstream(protocol, drm=None):
     return True
 

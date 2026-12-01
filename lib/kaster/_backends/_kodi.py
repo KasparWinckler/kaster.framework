@@ -57,6 +57,16 @@ def notify(message, title=None, icon=None, time=5000, sound=True):
     )
 
 
+def get_input(
+    heading="",
+    default="",
+    type=xbmcgui.INPUT_ALPHANUM,
+    option=0,
+    autoclose=0,
+):
+    return xbmcgui.Dialog().input(heading, default, type, option, autoclose)
+
+
 def check_inputstream(protocol, drm=None):
     return inputstreamhelper.Helper(protocol, drm=drm).check_inputstream()
 

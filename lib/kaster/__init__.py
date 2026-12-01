@@ -38,6 +38,7 @@ get_setting = _backend.get_setting
 set_setting = _backend.set_setting
 log = _backend.log
 notify = _backend.notify
+get_input = _backend.get_input
 check_inputstream = _backend.check_inputstream
 run = _backend.run
 
