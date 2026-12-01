@@ -171,18 +171,21 @@ def run_folder(route, query, plugin_url, handle):
 
 def run_playable(route, query, handle):
     list_item = ListItem()
-    succeeded = False
+    path = None
 
     try:
         list_item = ListItem.as_list_item(route.target(**query))
-        succeeded = True
+
+        path = list_item.get("path")
+        if not path:
+            raise ValueError("Missing stream path.")
 
     finally:
-        xbmcplugin.setResolvedUrl(
-            handle,
-            succeeded,
-            list_item._build(),
-        )
+        built_item = list_item._build()
+        if handle >= 0:
+            xbmcplugin.setResolvedUrl(handle, bool(path), built_item)
+        elif path:
+            xbmc.Player().play(path, built_item)
 
 
 def run_script(route, query):
