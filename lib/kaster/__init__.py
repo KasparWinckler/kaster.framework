@@ -53,6 +53,14 @@ def http_cache(name="http_cache", expire_after=600, cache_control=True, **kwargs
     )
 
 
+def purge_http_cache(name="http_cache"):
+    session = http_cache(name)
+    try:
+        session.cache.clear()
+    finally:
+        session.close()
+
+
 def folder(route_id=None):
     return _routes.route(_routes.KIND_FOLDER, route_id)
 
@@ -85,6 +93,7 @@ __all__ = [
     "log",
     "notify",
     "playable",
+    "purge_http_cache",
     "run",
     "script",
     "set_setting",
