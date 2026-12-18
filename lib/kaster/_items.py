@@ -19,11 +19,15 @@ class ListItem(dict):
             return list_item
         return cls(list_item or {})
 
-    def hls(self, url):
-        return self._adaptive(url, "application/vnd.apple.mpegurl", "hls")
+    def hls(self, url, properties=None, drm=None):
+        return self._adaptive(
+            url, "application/vnd.apple.mpegurl", "hls", drm=drm, properties=properties
+        )
 
-    def mpd(self, url):
-        return self._adaptive(url, "application/dash+xml", "mpd")
+    def mpd(self, url, properties=None, drm=None):
+        return self._adaptive(
+            url, "application/dash+xml", "mpd", drm=drm, properties=properties
+        )
 
     @classmethod
     def _format_items(cls, mapping, level=0):
@@ -58,8 +62,8 @@ class ListItem(dict):
             contentlookup=False,
             properties={
                 **(self.get("properties") or {}),
-                "inputstream": "inputstream.adaptive",
                 **(properties or {}),
+                "inputstream": "inputstream.adaptive",
             },
         )
         return self
