@@ -17,6 +17,8 @@ class ListItem(dict):
     def as_list_item(cls, list_item):
         if isinstance(list_item, cls):
             return list_item
+        if isinstance(list_item, str):
+            return cls({"label": list_item})
         return cls(list_item or {})
 
     def hls(self, url, properties=None, drm=None):
