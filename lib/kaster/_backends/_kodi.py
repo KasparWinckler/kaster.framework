@@ -166,9 +166,10 @@ def run_folder(route, query, plugin_url, handle):
                 "IsPlayable", "true" if kind == _routes.KIND_PLAYABLE else "false"
             )
             directory_items.append((path, built_item, kind == _routes.KIND_FOLDER))
+
         xbmcplugin.addDirectoryItems(handle, directory_items, len(directory_items))
 
-        succeeded = True
+        succeeded = bool(len(directory_items))
 
     finally:
         xbmcplugin.endOfDirectory(
