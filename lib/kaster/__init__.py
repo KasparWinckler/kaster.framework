@@ -32,15 +32,15 @@ LOG_ERROR = _backend.LOG_ERROR
 LOG_FATAL = _backend.LOG_FATAL
 LOG_NONE = _backend.LOG_NONE
 
+check_inputstream = _backend.check_inputstream
 get_info = _backend.get_info
+get_input = _backend.get_input
 get_profile = _backend.get_profile
 get_setting = _backend.get_setting
-set_setting = _backend.set_setting
 log = _backend.log
 notify = _backend.notify
-get_input = _backend.get_input
-check_inputstream = _backend.check_inputstream
 run = _backend.run
+set_setting = _backend.set_setting
 
 
 def http_cache(name="http_cache", expire_after=600, cache_control=True, **kwargs):
@@ -87,6 +87,7 @@ __all__ = [
     "check_inputstream",
     "folder",
     "get_info",
+    "get_input",
     "get_profile",
     "get_setting",
     "http_cache",
