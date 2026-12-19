@@ -3,9 +3,9 @@
 from contextlib import contextmanager, nullcontext
 from logging import getLogger
 from threading import RLock, Thread
-from typing import TYPE_CHECKING, Iterable, MutableMapping, Optional, Union
+from typing import TYPE_CHECKING, Any, Dict, Iterable, Iterator, Mapping, Optional, Union
 
-from requests import PreparedRequest
+from requests import PreparedRequest, Response
 from requests import Session as OriginalSession
 from requests.hooks import dispatch_hook
 
@@ -17,6 +17,7 @@ from .policy import (
     DEFAULT_IGNORED_PARAMS,
     DEFAULT_METHODS,
     DEFAULT_STATUS_CODES,
+    NO_CACHE_HEADER,
     CacheActions,
     CacheSettings,
     ExpirationPatterns,
@@ -157,7 +158,7 @@ class CacheMixin(MIXIN_BASE):
         method: str,
         url: str,
         *args,
-        headers: Optional[MutableMapping[str, str]] = None,
+        headers: Optional[Mapping[str, str]] = None,
         expire_after: ExpirationTime = None,
         only_if_cached: bool = False,
         refresh: bool = False,
@@ -243,7 +244,11 @@ class CacheMixin(MIXIN_BASE):
                 actions.update_from_cached_response(vary_cached, self.cache.create_key, **kwargs)
                 cached_response = vary_cached
 
-        # Handle missing and expired responses based on settings and headers
+        # Handle missing and expired responses based on settings and headers.
+        # requests.Session.send() already dispatches hooks for any response it returns (including
+        # cached responses from redirect hops), so only dispatch them here for responses that
+        # didn't come from it.
+        dispatch_hooks = True
         if actions.error_504:
             response: AnyResponse = get_504_response(request)
         elif actions.resend_async:
@@ -251,19 +256,50 @@ class CacheMixin(MIXIN_BASE):
             response = cached_response  # type: ignore
         elif actions.resend_request:
             response = self._resend(request, actions, cached_response, **kwargs)  # type: ignore
+            if isinstance(response, OriginalResponse) and actions._vary_matched:
+                response.update_content_changed(cached_response)
+            # Only a stale response used after an error was not returned by Session.send()
+            dispatch_hooks = response is cached_response
         elif actions.send_request:
-            response = self._send_and_cache(request, actions, cached_response, **kwargs)
+            # If the cached response failed the Vary check, it is a plain cache
+            # miss: don't pass it on for 304 handling or other reuse
+            response = self._send_and_cache(
+                request,
+                actions,
+                cached_response if actions._vary_matched else None,
+                **kwargs,
+            )
+            dispatch_hooks = False
         else:
             response = cached_response  # type: ignore  # Guaranteed to be non-None by this point
 
         # If the request has been filtered out and was previously cached, delete it
-        if self.settings.filter_fn is not None and not self.settings.filter_fn(response):
-            logger.debug(f'Deleting filtered response for URL: {response.url}')
-            self.cache.delete(actions.cache_key)
+        if self._delete_filtered_response(response, actions) or not dispatch_hooks:
             return response
 
-        # Dispatch any hooks here, because they are removed during serialization
+        # Dispatch hooks for cached responses here, because they are removed during serialization
         return dispatch_hook('response', request.hooks, response, **kwargs)
+
+    def _delete_filtered_response(self, response: AnyResponse, actions: CacheActions) -> bool:
+        """If the response has been filtered out by ``filter_fn``, delete its cache
+        entry (if it was previously cached) and indicate that it should be returned
+        as-is. Skip the delete if nothing was written for this request: with
+        ``only_if_cached``, a cache miss produces a synthetic 504 response without
+        fetching or writing anything, so there is no entry to delete and logging
+        one would be misleading.
+
+        Otherwise, the entry under ``actions.cache_key`` is the one to delete,
+        even if the request failed the Vary check: when no Vary-qualified key was
+        computed, the response is addressed to the same (primary) key as the old
+        mismatched entry, so deleting that key removes the stale entry instead
+        of leaving it in the cache.
+        """
+        if self.settings.filter_fn is None or self.settings.filter_fn(response):
+            return False
+        if not actions.error_504:
+            logger.debug(f'Deleting filtered response for URL: {response.url}')
+            self.cache.delete(actions.cache_key)
+        return True
 
     def _send_and_cache(
         self,
@@ -276,16 +312,22 @@ class CacheMixin(MIXIN_BASE):
         If applicable, also handle conditional requests.
         """
         request = actions.update_request(request)
-        response = super().send(request, **kwargs)
-        actions.update_from_response(response)
+        response = super().send(_remove_internal_headers(request), **kwargs)
+        actions.update_from_response(response, cached_response)
 
-        if not actions.skip_write:
-            self.cache.save_response(response, actions.cache_key, actions.expires)
-        elif cached_response is not None and response.status_code == 304:
-            cached_response = actions.update_revalidated_response(response, cached_response)
+        # A 304 revalidates the cached response, and must not replace it (even if 304 is in
+        # allowable_codes)
+        if cached_response is not None and response.status_code == 304:
+            cached_response = actions.update_revalidated_response(
+                response, CachedResponse.from_response(cached_response)
+            )
+            cached_response.cache_key = actions.cache_key
             if not actions.skip_write:
-                self.cache.save_response(cached_response, actions.cache_key, actions.expires)  # type: ignore[unreachable]
-            return cached_response
+                self.cache.save_response(cached_response, actions.cache_key, actions.expires)
+            # Session.send() only dispatched hooks for the 304 response, not this one
+            return dispatch_hook('response', request.hooks, cached_response, **kwargs)
+        elif not actions.skip_write:
+            self.cache.save_response(response, actions.cache_key, actions.expires)
         else:
             logger.debug(f'Skipping cache write for URL: {request.url}')
 
@@ -295,6 +337,18 @@ class CacheMixin(MIXIN_BASE):
             return response
         else:
             return OriginalResponse.wrap_response(response, actions)
+
+    def resolve_redirects(
+        self, resp: Response, req: PreparedRequest, *args, **kwargs
+    ) -> Iterator[Any]:
+        """Restore any internal headers removed before sending the original request, so requests
+        for redirects use the same cache settings
+        """
+        internal_headers: Dict[str, str] = getattr(req, '_internal_headers', {})
+        if internal_headers:
+            req = req.copy()
+            req.headers.update(internal_headers)
+        yield from super().resolve_redirects(resp, req, *args, **kwargs)
 
     def _resend(
         self,
@@ -310,7 +364,7 @@ class CacheMixin(MIXIN_BASE):
         try:
             response = self._send_and_cache(request, actions, cached_response, **kwargs)
             if (
-                self.settings.stale_if_error
+                actions._stale_if_error
                 and response.status_code not in self.settings.allowable_codes
             ):
                 response.raise_for_status()
@@ -412,6 +466,20 @@ class CachedSession(CacheMixin, OriginalSession):
         key_fn: Request matching function for generating custom cache keys. See
             :ref:`custom-matching` for details.
     """
+
+
+def _remove_internal_headers(request: PreparedRequest) -> PreparedRequest:
+    """Get a copy of a request to send to the server, without headers that are only used
+    internally to pass cache settings. The removed headers are kept on the copy, for use by
+    :py:meth:`.CacheMixin.resolve_redirects`.
+    """
+    if NO_CACHE_HEADER not in request.headers:
+        return request
+    server_request = request.copy()
+    server_request._internal_headers = {  # type: ignore[attr-defined]
+        NO_CACHE_HEADER: server_request.headers.pop(NO_CACHE_HEADER)
+    }
+    return server_request
 
 
 def get_504_response(request: PreparedRequest) -> CachedResponse:

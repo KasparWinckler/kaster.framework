@@ -6,7 +6,7 @@ from attrs import define, field
 from requests import PreparedRequest, Response
 from requests.structures import CaseInsensitiveDict
 
-from .._utils import coalesce
+from .._utils import coalesce, try_int
 from ..cache_keys import normalize_headers
 from ..models import RichMixin
 from . import (
@@ -21,6 +21,7 @@ from . import (
     get_url_expiration,
     utcnow,
 )
+from .expiration import _parse_http_date, _saturated_add, _timedelta_from_seconds
 from .settings import CacheSettings
 
 if TYPE_CHECKING:
@@ -32,6 +33,9 @@ METHOD_OVERRIDE_HEADERS = [
     'X-HTTP-Method',
     'X-Method-Override',
 ]
+
+# Largest delta-seconds value to use (RFC 9111, section 1.2.2)
+MAX_DELTA_SECONDS = 2**31
 
 logger = getLogger(__name__)
 
@@ -70,7 +74,7 @@ class CacheActions(RichMixin):
     vary_cache_key: Optional[str] = field(default=None)
 
     # Inputs
-    _directives: CacheDirectives = field(default=None, repr=False)
+    _directives: CacheDirectives = field(factory=CacheDirectives, repr=False)
     _settings: CacheSettings = field(default=None, repr=False)
 
     # Temporary attributes
@@ -80,6 +84,14 @@ class CacheActions(RichMixin):
     _stale_if_error: Union[bool, ExpirationTime] = field(default=None, repr=False)
     _stale_while_revalidate: Union[bool, ExpirationTime] = field(default=None, repr=False)
     _validation_headers: Dict[str, str] = field(factory=dict, repr=False)
+    # Age of a new response when received, in seconds, if its expiration is based on headers
+    _initial_age: float = field(default=0, repr=False)
+    _vary_matched: bool = field(default=True, repr=False)
+
+    # Get session-level setting for stale_if_error and stale_while_revalidate, kept separate
+    # from the above so a non-matching Vary variant's headers don't affect a later matching one
+    _base_stale_if_error: Union[bool, ExpirationTime] = field(default=None, repr=False)
+    _base_stale_while_revalidate: Union[bool, ExpirationTime] = field(default=None, repr=False)
 
     @classmethod
     def from_request(
@@ -113,7 +125,6 @@ class CacheActions(RichMixin):
 
         # Merge values that may come from either settings (requests-cache-specific) or headers (standard)
         actual_no_cache = directives.actual_no_cache or expire_after == DO_NOT_CACHE
-        kinda_no_cache = directives.no_cache or directives.no_store
         only_if_cached = settings.only_if_cached or directives.only_if_cached
         refresh = directives.max_age == EXPIRE_IMMEDIATELY or directives.must_revalidate
         stale_if_error = settings.stale_if_error or directives.stale_if_error
@@ -125,7 +136,9 @@ class CacheActions(RichMixin):
         read_criteria = {
             'disabled cache': settings.disabled,
             'disabled method': not _is_method_allowed(request, settings),
-            'disabled by headers or refresh': kinda_no_cache,
+            # Request no-store only prevents storing a response, not reusing a stored one
+            # (RFC 9111, section 5.2.1.5)
+            'disabled by headers or refresh': directives.no_cache,
             'disabled by expiration': actual_no_cache,
         }
         _log_cache_criteria('read', read_criteria)
@@ -142,6 +155,8 @@ class CacheActions(RichMixin):
             skip_write=directives.no_store,
             stale_if_error=stale_if_error,
             stale_while_revalidate=stale_while_revalidate,
+            base_stale_if_error=stale_if_error,
+            base_stale_while_revalidate=stale_while_revalidate,
         )
         return actions
 
@@ -150,7 +165,12 @@ class CacheActions(RichMixin):
         """Convert the user/header-provided expiration value to a datetime. Applies to new cached
         responses, and previously cached responses that are being revalidated.
         """
-        return get_expiration_datetime(self.expire_after)
+        # Header-based freshness lifetimes start from when the response was generated, not
+        # when it was received (RFC 9111, 4.2.3)
+        start_time = None
+        if self._initial_age:
+            start_time = _saturated_add(utcnow(), _timedelta_from_seconds(-self._initial_age))
+        return get_expiration_datetime(self.expire_after, start_time=start_time)
 
     def is_usable(self, cached_response: Optional['CachedResponse'], error: bool = False):
         """Determine whether a given cached response is "fresh enough" to satisfy the request,
@@ -160,8 +180,13 @@ class CacheActions(RichMixin):
         * max-stale
         * stale-if-error (if an error has occurred)
         * stale-while-revalidate
+        * no-cache and must-revalidate in cached response headers (if ``cache_control=True``)
         """
-        if cached_response is None:
+        if cached_response is None or self._requires_validation(cached_response):
+            return False
+        # A refresh (or request max-age=0) requires a new or conditional request; a stale response
+        # may still be used if that request fails
+        elif self._refresh and not error:
             return False
         elif (
             cached_response.expires is None
@@ -179,7 +204,21 @@ class CacheActions(RichMixin):
         else:
             offset = self._directives.get_expire_offset()
 
-        return utcnow() < cached_response.expires + offset
+        # Saturate instead of raising OverflowError if the expiration is at datetime.max
+        # and the offset pushes it past the representable range; such a response is
+        # effectively never-expired
+        return utcnow() < _saturated_add(cached_response.expires, offset)
+
+    def _requires_validation(self, cached_response: 'CachedResponse') -> bool:
+        """Check for cached response directives that prohibit reusing it without validation, even
+        if stale responses are otherwise allowed (RFC 9111, sections 4.2.4, 5.2.2.2, and 5.2.2.4)
+        """
+        if not self._settings.cache_control:
+            return False
+        directives = CacheDirectives.from_headers(cached_response.headers)
+        return bool(
+            directives.no_cache or (directives.must_revalidate and cached_response.is_expired)
+        )
 
     def update_from_cached_response(
         self,
@@ -197,6 +236,28 @@ class CacheActions(RichMixin):
             create_key: Cache key function, used for validating ``Vary`` headers
             key_kwargs: Additional keyword arguments for ``create_key``.
         """
+        self._vary_matched = True
+        # If the cached response fails the Vary check, it is a plain cache miss.
+        # Reject it before it can affect any other decision below: only-if-cached,
+        # freshness, stale-if-error/stale-while-revalidate directives inherited from
+        # its headers, and revalidation validators must all be based on a response
+        # for this variant only.
+        if (
+            cached_response is not None
+            and create_key
+            and not self._validate_vary(cached_response, create_key, **key_kwargs)
+        ):
+            self._vary_matched = False
+            if self._only_if_cached:
+                self.error_504 = True
+            else:
+                self.send_request = True
+            logger.debug(f'Post-read cache actions: {self}')
+            return
+
+        if cached_response is not None and self._settings.cache_control:
+            self._update_from_cached_response_headers(cached_response)
+
         usable_response = self.is_usable(cached_response)
         usable_if_error = self.is_usable(cached_response, error=True)
 
@@ -206,32 +267,49 @@ class CacheActions(RichMixin):
         # Send the request for the first time
         elif cached_response is None:
             self.send_request = True
-        # If response contains Vary and doesn't match, consider it a cache miss
-        elif create_key and not self._validate_vary(cached_response, create_key, **key_kwargs):
-            self.send_request = True
         # Resend the request, unless settings permit a stale response
         elif not usable_response and not (self._only_if_cached and usable_if_error):
             self.resend_request = True
         # Resend the request in the background; meanwhile return stale response
-        elif cached_response.is_expired and usable_response and self._stale_while_revalidate:
+        elif (
+            cached_response.is_expired
+            and usable_response
+            and self._stale_while_revalidate
+            and not self._only_if_cached
+        ):
             self.resend_async = True
 
         if cached_response is not None and not self._only_if_cached:
             self._update_validation_headers(cached_response)
         logger.debug(f'Post-read cache actions: {self}')
 
-    def update_from_response(self, response: Response):
+    def update_from_response(
+        self, response: Response, cached_response: Optional['CachedResponse'] = None
+    ):
         """Update expiration + actions based on headers and other details from a new response.
 
         Used after receiving a new response, but before saving it to the cache.
+
+        Args:
+            response: The new response
+            cached_response: The cached response being revalidated, if any
         """
-        directives = CacheDirectives.from_headers(response.headers)
+        directives = CacheDirectives.from_headers(_get_freshness_headers(response, cached_response))
         if self._settings.cache_control:
-            self._update_from_response_headers(directives)
+            self._update_from_response_headers(directives, response)
+
+        from ..models import CachedResponse  # Imported here to avoid a circular import
+
+        if isinstance(response, CachedResponse):
+            # A cached response (e.g., reached via a redirect) already has an absolute expiration,
+            # which must not be extended by settings or recalculated from its headers
+            self.expire_after = coalesce(response.expires, NEVER_EXPIRE)
+            self._initial_age = 0
 
         # If "expired" but there's a validator, save it to the cache and revalidate on use
         skip_stale = self.expire_after == EXPIRE_IMMEDIATELY and not directives.has_validator
-        do_not_cache = self.expire_after == DO_NOT_CACHE
+        # A per-request DO_NOT_CACHE is passed via a request header, instead of expire_after
+        do_not_cache = self.expire_after == DO_NOT_CACHE or self._directives.actual_no_cache
 
         # Apply filter callback, if any
         callback = self._settings.filter_fn
@@ -258,48 +336,71 @@ class CacheActions(RichMixin):
     def update_revalidated_response(
         self, response: Response, cached_response: 'CachedResponse'
     ) -> 'CachedResponse':
-        """After revalidation, update the cached response's expiration and headers"""
+        """After revalidation, update the cached response's creation time, expiration, and headers"""
         logger.debug(f'Response for URL {response.request.url} has not been modified')
+
+        # Content-Length describes the stored content, not the 304 response, so it must not be
+        # updated (RFC 9111, section 3.2)
+        new_headers = {k: v for k, v in response.headers.items() if k.lower() != 'content-length'}
 
         # Skip updating the cached response if expiration and headers are unchanged
         # OR if session/request settings skip it.
         # Ignore validators missing from new response, since they may be omitted
-        headers_changed = any(
-            cached_response.headers.get(k) != v for k, v in response.headers.items()
-        )
+        headers_changed = any(cached_response.headers.get(k) != v for k, v in new_headers.items())
         expiration_changed = self.expires != cached_response.expires
+        response_no_store = (
+            self._settings.cache_control and CacheDirectives.from_headers(response.headers).no_store
+        )
         permanent_skip = (
-            self._settings.read_only or self._settings.disabled or self._directives.no_store
+            self._settings.read_only
+            or self._settings.disabled
+            or self._directives.no_store
+            or response_no_store
         )
         self.skip_write = permanent_skip or not (expiration_changed or headers_changed)
 
         cached_response.expires = self.expires
+        # A response's age is measured from when it was last validated (RFC 9111, section 4.2).
+        # Note: this alone doesn't cause the cached response to be re-saved (see skip_write above).
+        cached_response.created_at = utcnow()
 
-        # Update headers;
-        # Account for Transfer-Encoding in original response and Content-Length in 304 response
-        cached_response.headers.update(response.headers)
-        if (
-            'Content-Length' in cached_response.headers
-            and 'Transfer-Encoding' in cached_response.headers
-        ):
-            del cached_response.headers['Content-Length']
-
+        cached_response.headers.update(new_headers)
         cached_response.revalidated = True
+        cached_response.has_content_changed = False
         return cached_response
 
-    def _update_from_response_headers(self, directives: CacheDirectives):
-        """Check response headers for expiration and other cache directives"""
+    def _update_from_cached_response_headers(self, cached_response: 'CachedResponse'):
+        """Recover stale-if-error and stale-while-revalidate directives from a cached response"""
+        directives = CacheDirectives.from_headers(cached_response.headers)
+        self._stale_if_error = self._base_stale_if_error or directives.stale_if_error
+        self._stale_while_revalidate = (
+            self._base_stale_while_revalidate or directives.stale_while_revalidate
+        )
+
+    def _update_from_response_headers(self, directives: CacheDirectives, response: Response):
+        """Check response headers for expiration and other cache directives.
+
+        Args:
+            directives: Directives from the response headers (for a 304 response, merged with
+                the cached response's headers)
+            response: The response as received, used for its ``Age`` and ``Date`` headers
+        """
         logger.debug(f'Cache directives from response headers: {directives}')
 
         self._stale_if_error = self._stale_if_error or directives.stale_if_error
+        # A negative max-age is invalid; treat it as already expired, not as NEVER_EXPIRE.
+        # Likewise for a non-integer or missing value (RFC 9111, 4.2.1).
+        max_age = directives.max_age
+        if directives.invalid_max_age or (max_age is not None and max_age < 0):
+            max_age = EXPIRE_IMMEDIATELY
+
+        expires_lifetime = _get_expires_lifetime(directives.expires, response.headers.get('Date'))
+        self._initial_age = 0
         if directives.immutable:
             self.expire_after = NEVER_EXPIRE
-        else:
-            self.expire_after = coalesce(
-                directives.max_age,
-                directives.expires,
-                self.expire_after,
-            )
+        elif max_age is not None or expires_lifetime is not None:
+            self.expire_after = coalesce(max_age, expires_lifetime)
+            self._initial_age = _get_initial_age(response)
         self.skip_write = self.skip_write or directives.no_store
 
     def _update_validation_headers(self, cached_response: 'CachedResponse'):
@@ -311,10 +412,9 @@ class CacheActions(RichMixin):
         revalidate = directives.has_validator and (
             cached_response.is_expired or self._refresh or self._settings.always_revalidate
         )
-        # These conditions only apply if cache_control=True
-        cc_revalidate = self._settings.cache_control and (
-            directives.no_cache or directives.must_revalidate
-        )
+        # These conditions only apply if cache_control=True. Note: must-revalidate only applies
+        # once a response is stale, which is already covered above.
+        cc_revalidate = self._settings.cache_control and directives.no_cache
 
         # Add the appropriate validation headers, if needed
         if revalidate or cc_revalidate:
@@ -332,12 +432,13 @@ class CacheActions(RichMixin):
         vary = cached_response.headers.get('Vary')
         if not vary:
             return True
-        elif vary == '*':
-            return False
 
         # Generate a secondary cache key based on Vary for both the cached request and new request.
         # If there are redirects, compare the new request against the last request in the chain.
         match_headers = [k.strip().lower() for k in vary.split(',')]
+        # A member "*" always fails to match, alone or in a list (RFC 9111, 4.1)
+        if '*' in match_headers:
+            return False
         vary_request = (
             cached_response.history[-1].request
             if cached_response.history
@@ -400,6 +501,63 @@ class CacheActions(RichMixin):
         if not user_headers:
             return vary_headers
         return sorted(set(vary_headers + [h.lower() for h in user_headers]))
+
+
+def _get_freshness_headers(
+    response: Response, cached_response: Optional['CachedResponse']
+) -> CaseInsensitiveDict:
+    """Get the headers to use for freshness calculations. For a 304 response, the stored
+    response's headers are updated with the 304's headers, so freshness is calculated from
+    the merged result rather than the 304's headers alone (RFC 9111, sections 3.2 and 4.3.4)
+    """
+    if response.status_code != 304 or cached_response is None:
+        return CaseInsensitiveDict(response.headers)
+    headers = CaseInsensitiveDict(cached_response.headers)
+    headers.update(response.headers)
+    return headers
+
+
+def _get_expires_lifetime(expires: Optional[str], date: Optional[str]) -> ExpirationTime:
+    """Get the freshness lifetime given by an ``Expires`` header: its value minus the ``Date``
+    header, or minus the time the response was received if ``Date`` is missing or invalid
+    (RFC 9111, section 4.2.1). This avoids depending on the client and server clocks agreeing.
+    """
+    validated_expires = _validate_expires_header(expires)
+    expires_dt = _parse_http_date(validated_expires) if isinstance(validated_expires, str) else None
+    # Missing, invalid, or a non-date value (like '0') that means 'already expired'
+    if expires_dt is None:
+        return validated_expires
+    date_dt = _parse_http_date(date) if date else None
+    return expires_dt - (date_dt or utcnow())
+
+
+def _get_initial_age(response: Response) -> float:
+    """Get the age of a response when it was received, in seconds: its ``Age`` header plus the
+    time it took to receive the response (``corrected_age_value`` in RFC 9111, section 4.2.3).
+
+    Note: ``apparent_age`` (the time received minus the ``Date`` header) is not used, since it's
+    only reliable if the client and server clocks agree.
+    """
+    # If there's a list of values, use the first one; ignore invalid values (RFC 9111, 5.1)
+    age_value = try_int(str(response.headers.get('Age', '')).split(',')[0].strip())
+    if age_value is None or age_value < 0:
+        age_value = 0
+    # Clamp values too large to represent (RFC 9111, section 1.2.2)
+    age_value = min(age_value, MAX_DELTA_SECONDS)
+    return age_value + response.elapsed.total_seconds()
+
+
+def _validate_expires_header(expires: Optional[str]) -> ExpirationTime:
+    """An ``Expires`` header with an invalid date must be treated as 'already expired'
+    (RFC 9111, section 5.3), rather than raising an error for the whole request"""
+    if expires is None:
+        return None
+    try:
+        get_expiration_datetime(expires)
+    except ValueError:
+        logger.debug(f'Invalid Expires header: {expires!r}; treating as expired')
+        return EXPIRE_IMMEDIATELY
+    return expires
 
 
 def _is_method_allowed(request: PreparedRequest, settings: CacheSettings) -> bool:

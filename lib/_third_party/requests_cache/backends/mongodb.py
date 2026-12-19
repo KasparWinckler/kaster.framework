@@ -27,6 +27,7 @@ class MongoCache(BaseCache):
     Args:
         db_name: Database name
         connection: :py:class:`~pymongo.mongo_client.MongoClient` object to reuse instead of creating a new one
+            Supplied clients must be closed by the caller.
         kwargs: Additional keyword arguments for :py:class:`~pymongo.mongo_client.MongoClient`
     """
 
@@ -77,6 +78,7 @@ class MongoDict(BaseStorage):
         db_name: Database name
         collection_name: Collection name
         connection: :py:class:`~pymongo.mongo_client.MongoClient` object to reuse instead of creating a new one
+            Supplied clients must be closed by the caller.
         kwargs: Additional keyword arguments for :py:class:`~pymongo.mongo_client.MongoClient`
     """
 
@@ -90,7 +92,8 @@ class MongoDict(BaseStorage):
     ):
         super().__init__(serializer=serializer, **kwargs)
         connection_kwargs = get_valid_kwargs(MongoClient.__init__, kwargs)
-        self.connection = connection or MongoClient(**connection_kwargs)
+        self._owns_connection = connection is None
+        self.connection = connection if connection is not None else MongoClient(**connection_kwargs)
         self.collection = self.connection[db_name][collection_name]
 
     def get_ttl(self) -> Optional[int]:
@@ -117,10 +120,10 @@ class MongoDict(BaseStorage):
             self.collection.create_index('created_at', name='ttl_idx', expireAfterSeconds=ttl)
 
     def __getitem__(self, key):
-        result = self.collection.find_one({'_id': key})
-        if result is None:
+        document = self.collection.find_one({'_id': key})
+        if document is None:
             raise KeyError
-        value = result['data'] if 'data' in result else result
+        value = document['data'] if 'data' in document else document
         return self.deserialize(key, value)
 
     def __setitem__(self, key, value):
@@ -133,8 +136,8 @@ class MongoDict(BaseStorage):
         self.collection.replace_one({'_id': key}, value, upsert=True)
 
     def __delitem__(self, key):
-        result = self.collection.find_one_and_delete({'_id': key}, {'_id': True})
-        if result is None:
+        document = self.collection.find_one_and_delete({'_id': key}, {'_id': True})
+        if document is None:
             raise KeyError
 
     def __len__(self):
@@ -152,4 +155,6 @@ class MongoDict(BaseStorage):
         self.collection.drop()
 
     def close(self):
-        self.connection.close()
+        """Close the connection only if this instance created it."""
+        if self._owns_connection:
+            self.connection.close()

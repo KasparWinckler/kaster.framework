@@ -5,7 +5,7 @@ additional settings and features specific to requests-cache.
 # ruff: noqa: E402,F401,F403
 # isort: skip_file
 from datetime import datetime, timedelta
-from typing import Callable, Dict, Pattern as RegexPattern, Union, MutableMapping
+from typing import Callable, Dict, Pattern as RegexPattern, Union, Mapping
 
 from requests import Response
 
@@ -17,10 +17,10 @@ ExpirationPattern = Union[  # Either a glob expression as str or a compiled rege
 ExpirationPatterns = Dict[ExpirationPattern, ExpirationTime]
 FilterCallback = Callable[[Response], bool]
 KeyCallback = Callable[..., str]
-HeaderDict = MutableMapping[str, str]
+HeaderDict = Mapping[str, str]
 
 
 from .expiration import *
 from .settings import *
-from .directives import CacheDirectives, set_request_headers
+from .directives import NO_CACHE_HEADER, CacheDirectives, set_request_headers
 from .actions import CacheActions

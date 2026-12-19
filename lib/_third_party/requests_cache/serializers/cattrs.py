@@ -181,18 +181,23 @@ def _decode_content(response: CachedResponse, response_dict: Dict) -> Dict:
     """Decode response body into a human-readable format, if possible"""
     ct_header = response.headers.get('Content-Type', '')
 
-    # Decode body as JSON
+    # Decode body as JSON. A JSON `null` body is left as-is, since a `_decoded_content` value of
+    # `None` means the body wasn't decoded.
     if is_json_content_type(ct_header):
         try:
-            response_dict['_decoded_content'] = response.json()
-            response_dict.pop('_content', None)
+            decoded_content = response.json()
+            if decoded_content is not None:
+                response_dict['_decoded_content'] = decoded_content
+                response_dict.pop('_content', None)
         except (JSONDecodeError, RequestException):
             pass
 
-    # Decode body as text
+    # Decode body as text, only if encoding it back as UTF-8 on load gives the same bytes
     if ct_header.startswith('text/'):
-        response_dict['_decoded_content'] = response.text
-        response_dict.pop('_content', None)
+        text = response.text
+        if text.encode('utf-8') == (response.content or b''):
+            response_dict['_decoded_content'] = text
+            response_dict.pop('_content', None)
 
     # Otherwise, it is most likely a binary body
     return response_dict

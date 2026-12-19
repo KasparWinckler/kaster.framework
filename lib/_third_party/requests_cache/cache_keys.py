@@ -23,7 +23,15 @@ from typing import (
     Tuple,
     Union,
 )
-from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
+from urllib.parse import (
+    parse_qsl,
+    unquote_plus,
+    urlencode,
+    urlparse,
+    urlsplit,
+    urlunparse,
+    urlunsplit,
+)
 
 from requests import Request, Session
 from requests.structures import CaseInsensitiveDict
@@ -40,7 +48,7 @@ __all__ = [
     'normalize_url',
 ]
 if TYPE_CHECKING:
-    from .models import AnyPreparedRequest, AnyRequest, CachedResponse
+    from .models import AnyPreparedRequest, AnyRequest, CachedRequest, CachedResponse
 
 # Maximum JSON request body size that will be filtered and normalized
 MAX_NORM_BODY_SIZE = 10 * 1024 * 1024
@@ -48,6 +56,9 @@ MAX_NORM_BODY_SIZE = 10 * 1024 * 1024
 KVList = List[Tuple[str, str]]
 ParamList = Optional[Iterable[str]]
 RequestContent = Union[Mapping, str, bytes]
+
+# Request headers that are excluded from matching with `match_headers=True`
+CACHE_DIRECTIVE_HEADERS = {'cache-control', 'x-actual-no-cache'}
 
 logger = getLogger(__name__)
 
@@ -102,8 +113,11 @@ def get_matched_headers(
     """
     if not match_headers:
         return []
+    # Cache directives control how the cache is used rather than which response is requested, and
+    # are also set by per-request options like `force_refresh` and `expire_after`. Exclude them, so
+    # those options apply to the same cache entry as a request without them.
     if match_headers is True:
-        match_headers = headers
+        match_headers = [k for k in headers if k.lower() not in CACHE_DIRECTIVE_HEADERS]
     return [
         f'{k.lower()}={headers[k]}'
         for k in sorted(match_headers, key=lambda x: x.lower())
@@ -149,7 +163,7 @@ def normalize_headers(
     """Sort and filter request headers, and normalize minor variations in multi-value headers"""
     headers = {k: decode(v) for (k, v) in headers.items()}
     if ignored_parameters:
-        headers = filter_sort_dict(headers, ignored_parameters)
+        headers = filter_sort_headers(headers, ignored_parameters)
     for k, v in headers.items():
         if ',' in v:
             values = [v.strip() for v in v.lower().split(',') if v.strip()]
@@ -223,7 +237,10 @@ def normalize_json_body(
 def normalize_params(value: Union[str, bytes], ignored_parameters: ParamList = None) -> str:
     """Normalize and filter urlencoded params from either a URL or request body with form data"""
     value = decode(value)
-    params = parse_qsl(value)
+    # Keep params with an empty value (`?k=`), so they aren't conflated with a missing param.
+    # Key-only params (`?k`) are handled separately below, so they stay distinct from `?k=`.
+    kv_params = '&'.join(p for p in value.split('&') if '=' in p)
+    params = parse_qsl(kv_params, keep_blank_values=True)
     params = filter_sort_multidict(params, ignored_parameters)
     query_str = urlencode(params)
 
@@ -236,19 +253,70 @@ def normalize_params(value: Union[str, bytes], ignored_parameters: ParamList = N
     return query_str
 
 
-def redact_response(response: CachedResponse, ignored_parameters: ParamList) -> CachedResponse:
-    """Redact any ignored parameters (potentially containing sensitive info) from a cached request"""
-    if ignored_parameters:
-        response.url = filter_url(response.url, ignored_parameters)
-        response.request.url = filter_url(response.request.url, ignored_parameters)
-        response.headers = CaseInsensitiveDict(
-            filter_sort_dict(response.headers, ignored_parameters)
-        )
-        response.request.headers = CaseInsensitiveDict(
-            filter_sort_dict(response.request.headers, ignored_parameters)
-        )
-        response.request.body = normalize_body(response.request, ignored_parameters)
+def redact_response(
+    response: CachedResponse,
+    ignored_parameters: ParamList,
+    content_root_key: Optional[str] = None,
+) -> CachedResponse:
+    """Redact any ignored parameters (potentially containing sensitive info) from a cached
+    response, its request, the next request in a redirect chain (if any), and its redirect
+    history (if any)
+    """
+    if not ignored_parameters:
+        return response
+
+    response.url = filter_url(response.url, ignored_parameters)
+    response.headers = _redact_headers(response.headers, ignored_parameters)
+    _redact_request(response.request, ignored_parameters, content_root_key)
+    if response._next is not None:
+        _redact_request(response._next, ignored_parameters, content_root_key)
+    response.history = [
+        redact_response(redirect, ignored_parameters, content_root_key)
+        for redirect in response.history
+    ]
     return response
+
+
+def _redact_request(
+    request: CachedRequest,
+    ignored_parameters: ParamList,
+    content_root_key: Optional[str] = None,
+) -> None:
+    """Redact ignored parameters from a request's URL, headers, and body, in place"""
+    request.url = filter_url(request.url, ignored_parameters)
+    request.headers = CaseInsensitiveDict(filter_sort_headers(request.headers, ignored_parameters))
+    # content_root_key only limits which params affect the cache key; for redaction, redact
+    # ignored params both at the top level of a JSON body and under content_root_key
+    request.body = normalize_body(request, ignored_parameters)
+    if content_root_key:
+        request.body = normalize_body(request, ignored_parameters, content_root_key)
+
+
+def _redact_headers(
+    headers: Mapping[str, str],
+    ignored_parameters: ParamList,
+) -> CaseInsensitiveDict:
+    """Redact ignored headers, and ignored params in a redirect ``Location`` URL"""
+    redacted_headers = filter_sort_headers(headers, ignored_parameters)
+    for k, v in redacted_headers.items():
+        if k.lower() == 'location':
+            redacted_headers[k] = _redact_url_params(v, ignored_parameters)
+    return CaseInsensitiveDict(redacted_headers)
+
+
+def _redact_url_params(url: str, ignored_parameters: ParamList) -> str:
+    """Replace the values of ignored params in a URL, but otherwise leave it unchanged (unlike
+    :py:func:`filter_url`, which also sorts and re-encodes params), so it can still be followed
+    """
+    url_tokens = urlsplit(url)
+    ignored_parameters = set(ignored_parameters or [])
+    params = []
+    for param in url_tokens.query.split('&'):
+        key, sep, _ = param.partition('=')
+        params.append(
+            f'{key}=REDACTED' if sep and unquote_plus(key) in ignored_parameters else param
+        )
+    return urlunsplit(url_tokens._replace(query='&'.join(params)))
 
 
 def filter_sort_json(data: Union[List, Mapping], ignored_parameters: ParamList):
@@ -266,6 +334,19 @@ def filter_sort_dict(
     # parameter, so the cache key will still match whether the parameter was present or not.
     ignored_parameters = set(ignored_parameters or [])
     return {k: ('REDACTED' if k in ignored_parameters else v) for k, v in sorted(data.items())}
+
+
+def filter_sort_headers(
+    data: Mapping[str, str],
+    ignored_parameters: ParamList = None,
+) -> Dict[str, str]:
+    """Same as :py:func:`filter_sort_dict`, but matches header names case-insensitively, since
+    HTTP header names are not case-sensitive (RFC 9110)
+    """
+    ignored_parameters = {k.lower() for k in (ignored_parameters or [])}
+    return {
+        k: ('REDACTED' if k.lower() in ignored_parameters else v) for k, v in sorted(data.items())
+    }
 
 
 def filter_sort_multidict(
