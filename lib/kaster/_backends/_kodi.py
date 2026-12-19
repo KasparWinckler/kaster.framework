@@ -72,6 +72,23 @@ def check_inputstream(protocol, drm=None):
     return inputstreamhelper.Helper(protocol, drm=drm).check_inputstream()
 
 
+def addon_item(item, addon_id=""):
+    base = {"label": item} if isinstance(item, str) else dict(item)
+    icon = get_info("icon", addon_id)
+    fanart = get_info("fanart", addon_id)
+    art = {
+        k: v
+        for k, v in {
+            "icon": icon,
+            "fanart": fanart,
+            "thumb": fanart or icon,
+        }.items()
+        if v
+    }
+    base["art"] = art | (base.get("art") or {})
+    return base
+
+
 def _compile_api(instance=None, registry=None):
     instance = instance or xbmcgui.ListItem(offscreen=True)
     registry = registry or {}

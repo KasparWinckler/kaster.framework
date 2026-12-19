@@ -74,6 +74,10 @@ def check_inputstream(protocol, drm=None):
     return True
 
 
+def addon_item(item, addon_id=""):
+    return {"label": item} if isinstance(item, str) else dict(item)
+
+
 def run_folder(route, query):
     folder = _items.Folder(route)
     route.target(folder, **query)

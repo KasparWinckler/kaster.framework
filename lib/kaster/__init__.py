@@ -32,6 +32,7 @@ LOG_ERROR = _backend.LOG_ERROR
 LOG_FATAL = _backend.LOG_FATAL
 LOG_NONE = _backend.LOG_NONE
 
+addon_item = _backend.addon_item
 check_inputstream = _backend.check_inputstream
 get_info = _backend.get_info
 get_input = _backend.get_input
@@ -96,6 +97,7 @@ __all__ = [
     "ListItem",
     "Route",
     "RouteError",
+    "addon_item",
     "check_inputstream",
     "folder",
     "get_info",
