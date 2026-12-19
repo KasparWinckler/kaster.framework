@@ -20,6 +20,12 @@ class HttpCache(requests_cache.CachedSession):
             **kwargs,
         )
 
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        try:
+            self.purge()
+        finally:
+            super().__exit__(exc_type, exc_val, exc_tb)
+
     def purge(self, expired_only=True):
         if expired_only:
             self.cache.delete(expired=True)
