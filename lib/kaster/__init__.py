@@ -53,12 +53,12 @@ def http_cache(name="http_cache", expire_after=600, cache_control=True, **kwargs
     )
 
 
-def purge_http_cache(name="http_cache"):
-    session = http_cache(name)
-    try:
-        session.cache.clear()
-    finally:
-        session.close()
+def purge_http_cache(name="http_cache", expired_only=True):
+    with http_cache(name) as session:
+        if expired_only:
+            session.cache.delete(expired=True)
+        else:
+            session.cache.clear()
 
 
 def folder(route_id=None):
