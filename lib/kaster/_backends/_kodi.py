@@ -3,6 +3,7 @@
 
 import os
 import sys
+import traceback
 
 import inputstreamhelper
 import xbmc
@@ -224,6 +225,11 @@ def run(default_route):
         else:
             raise _routes.RouteError(f"Unknown route kind '{route.kind}'.")
     except Exception as e:
-        log(f"{query_string}\n{route}\n{query}", LOG_ERROR)
-        notify(str(e))
-        raise
+        log(
+            f"Query string: {query_string}\n"
+            f"Route: {route}\n"
+            f"Query: {query}\n"
+            f"{traceback.format_exc().rstrip()}",
+            LOG_ERROR,
+        )
+        notify(str(e) or type(e).__name__)
