@@ -10,9 +10,8 @@ _THIRD_PARTY_DIR = os.path.abspath(
 if _THIRD_PARTY_DIR not in sys.path:
     sys.path.insert(0, _THIRD_PARTY_DIR)
 
-import requests_cache
-
 from . import _routes
+from ._http_cache import HttpCache
 from ._items import Folder, ListItem
 from ._routes import Route, RouteError
 
@@ -23,6 +22,7 @@ except ImportError:
 else:
     from ._backends import _kodi as _backend
 
+HttpCache._get_profile = staticmethod(_backend.get_profile)
 ListItem._check_inputstream = staticmethod(_backend.check_inputstream)
 
 LOG_DEBUG = _backend.LOG_DEBUG
@@ -43,24 +43,6 @@ run = _backend.run
 set_setting = _backend.set_setting
 
 
-def http_cache(name="http_cache", expire_after=600, cache_control=True, **kwargs):
-    cache_path = os.path.join(get_profile(), name)
-    return requests_cache.CachedSession(
-        cache_name=cache_path,
-        expire_after=expire_after,
-        cache_control=cache_control,
-        **kwargs,
-    )
-
-
-def purge_http_cache(name="http_cache", expired_only=True):
-    with http_cache(name) as session:
-        if expired_only:
-            session.cache.delete(expired=True)
-        else:
-            session.cache.clear()
-
-
 def folder(route_id=None):
     return _routes.route(_routes.KIND_FOLDER, route_id)
 
@@ -73,6 +55,35 @@ def script(route_id=None):
     return _routes.route(_routes.KIND_PATH, route_id)
 
 
+# ---------------------------------------------------------------------------
+# Deprecated API (scheduled for removal)
+# ---------------------------------------------------------------------------
+
+
+def http_cache(name="http_cache", expire_after=600, cache_control=True, **kwargs):
+    log(
+        "kaster.http_cache() is deprecated and will be removed in a future release; "
+        "use kaster.HttpCache() instead.",
+        LOG_WARNING,
+    )
+    return HttpCache(
+        name=name,
+        expire_after=expire_after,
+        cache_control=cache_control,
+        **kwargs,
+    )
+
+
+def purge_http_cache(name="http_cache", expired_only=True):
+    log(
+        "kaster.purge_http_cache() is deprecated and will be removed in a future release; "
+        "use HttpCache.purge() instead.",
+        LOG_WARNING,
+    )
+    with HttpCache(name) as cache:
+        cache.purge(expired_only=expired_only)
+
+
 __all__ = [
     "LOG_DEBUG",
     "LOG_ERROR",
@@ -81,6 +92,7 @@ __all__ = [
     "LOG_NONE",
     "LOG_WARNING",
     "Folder",
+    "HttpCache",
     "ListItem",
     "Route",
     "RouteError",
