@@ -99,7 +99,8 @@ def run_script(route, query):
 
 def run(default_route):
     query_string = sys.argv[1] if len(sys.argv) > 1 else ""
-    route, query = _routes.parse_query(query_string, default_route)
+    clean_qs = query_string.removeprefix("?")
+    route, query = _routes.parse_query(clean_qs, default_route)
 
     print(query_string, route, query, sep="\n")
 
