@@ -19,6 +19,10 @@ def _settings_path(addon_id=""):
     return os.path.join(get_profile(addon_id), "settings.json")
 
 
+def get_handle():
+    return -1
+
+
 def get_info(info_id, addon_id=""):
     return (addon_id or info_id).upper()
 

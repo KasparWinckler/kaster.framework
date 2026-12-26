@@ -34,6 +34,7 @@ LOG_NONE = _backend.LOG_NONE
 
 addon_item = _backend.addon_item
 check_inputstream = _backend.check_inputstream
+get_handle = _backend.get_handle
 get_info = _backend.get_info
 get_input = _backend.get_input
 get_profile = _backend.get_profile
@@ -100,6 +101,7 @@ __all__ = [
     "addon_item",
     "check_inputstream",
     "folder",
+    "get_handle",
     "get_info",
     "get_input",
     "get_profile",

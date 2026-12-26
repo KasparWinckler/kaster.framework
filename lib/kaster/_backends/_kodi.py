@@ -22,6 +22,10 @@ LOG_FATAL = xbmc.LOGFATAL
 LOG_NONE = xbmc.LOGNONE
 
 
+def get_handle():
+    return int(sys.argv[1]) if len(sys.argv) > 1 else -1
+
+
 def _get_addon(addon_id=""):
     return xbmcaddon.Addon(addon_id) if addon_id else xbmcaddon.Addon()
 
@@ -223,7 +227,7 @@ def run_script(route, query):
 
 def run(default_route):
     plugin_url = sys.argv[0] if sys.argv else ""
-    handle = int(sys.argv[1]) if len(sys.argv) > 1 else -1
+    handle = get_handle()
     query_string = sys.argv[2] if len(sys.argv) > 2 else ""
 
     route = None
