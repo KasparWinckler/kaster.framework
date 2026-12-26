@@ -77,20 +77,17 @@ def check_inputstream(protocol, drm=None):
 
 
 def addon_item(item, addon_id=""):
-    base = {"label": item} if isinstance(item, str) else dict(item)
-    icon = get_info("icon", addon_id)
-    fanart = get_info("fanart", addon_id)
-    art = {
-        k: v
-        for k, v in {
-            "icon": icon,
-            "fanart": fanart,
-            "thumb": fanart or icon,
-        }.items()
-        if v
-    }
-    base["art"] = art | (base.get("art") or {})
-    return base
+    if isinstance(item, str):
+        item = {"label": item, "videoinfotag": {"plot": item}}
+    else:
+        item = dict(item)
+
+    art = dict(item.get("art") or {})
+    art.setdefault("icon", get_info("icon", addon_id))
+    art.setdefault("fanart", get_info("fanart", addon_id))
+    art.setdefault("thumb", art["icon"] or art["fanart"])
+    item["art"] = art
+    return item
 
 
 def _compile_api(instance=None, registry=None):
