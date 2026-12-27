@@ -57,7 +57,7 @@ def addon_item(item, addon_id=""):
         else ListItem(item)
     )
 
-    art = dict(base.get("art") or {})
+    art = {k: v for k, v in (base.get("art") or {}).items() if v is not None}
     art.setdefault("icon", get_info("icon", addon_id))
     art.setdefault("fanart", get_info("fanart", addon_id))
     art.setdefault("thumb", art["icon"] or art["fanart"])
