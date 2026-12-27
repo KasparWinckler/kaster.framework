@@ -85,35 +85,6 @@ def script(route_id=None):
     return _routes.route(_routes.KIND_PATH, route_id)
 
 
-# ---------------------------------------------------------------------------
-# Deprecated API (scheduled for removal)
-# ---------------------------------------------------------------------------
-
-
-def http_cache(name="http_cache", expire_after=600, cache_control=True, **kwargs):
-    log(
-        "kaster.http_cache() is deprecated and will be removed in a future release; "
-        "use kaster.HttpCache() instead.",
-        LOG_WARNING,
-    )
-    return HttpCache(
-        name=name,
-        expire_after=expire_after,
-        cache_control=cache_control,
-        **kwargs,
-    )
-
-
-def purge_http_cache(name="http_cache", expired_only=True):
-    log(
-        "kaster.purge_http_cache() is deprecated and will be removed in a future release; "
-        "use HttpCache.purge() instead.",
-        LOG_WARNING,
-    )
-    with HttpCache(name) as cache:
-        cache.purge(expired_only=expired_only)
-
-
 __all__ = [
     "LOG_DEBUG",
     "LOG_ERROR",
@@ -134,11 +105,9 @@ __all__ = [
     "get_input",
     "get_profile",
     "get_setting",
-    "http_cache",
     "log",
     "notify",
     "playable",
-    "purge_http_cache",
     "run",
     "script",
     "set_setting",
