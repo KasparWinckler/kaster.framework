@@ -32,7 +32,6 @@ LOG_ERROR = _backend.LOG_ERROR
 LOG_FATAL = _backend.LOG_FATAL
 LOG_NONE = _backend.LOG_NONE
 
-addon_item = _backend.addon_item
 check_inputstream = _backend.check_inputstream
 get_handle = _backend.get_handle
 get_info = _backend.get_info
@@ -43,6 +42,35 @@ log = _backend.log
 notify = _backend.notify
 run = _backend.run
 set_setting = _backend.set_setting
+
+_INFOTAG_PLOTS = {
+    "videoinfotag": "plot",
+    "musicinfotag": "comment",
+    "gameinfotag": "overview",
+}
+
+
+def addon_item(item, addon_id=""):
+    base = (
+        ListItem(label=item, videoinfotag={"plot": item})
+        if isinstance(item, str)
+        else ListItem(item)
+    )
+
+    art = dict(base.get("art") or {})
+    art.setdefault("icon", get_info("icon", addon_id))
+    art.setdefault("fanart", get_info("fanart", addon_id))
+    art.setdefault("thumb", art["icon"] or art["fanart"])
+    base["art"] = art
+
+    label = base.get("label")
+    if label:
+        for tag, field in _INFOTAG_PLOTS.items():
+            info = base.get(tag)
+            if isinstance(info, dict):
+                base[tag] = {field: label} | info
+
+    return base
 
 
 def folder(route_id=None):

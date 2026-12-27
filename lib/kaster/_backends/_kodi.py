@@ -76,20 +76,6 @@ def check_inputstream(protocol, drm=None):
     return inputstreamhelper.Helper(protocol, drm=drm).check_inputstream()
 
 
-def addon_item(item, addon_id=""):
-    if isinstance(item, str):
-        item = {"label": item, "videoinfotag": {"plot": item}}
-    else:
-        item = dict(item)
-
-    art = dict(item.get("art") or {})
-    art.setdefault("icon", get_info("icon", addon_id))
-    art.setdefault("fanart", get_info("fanart", addon_id))
-    art.setdefault("thumb", art["icon"] or art["fanart"])
-    item["art"] = art
-    return item
-
-
 def _compile_api(instance=None, registry=None):
     instance = instance or xbmcgui.ListItem(offscreen=True)
     registry = registry or {}
