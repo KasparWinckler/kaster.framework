@@ -21,14 +21,24 @@ class ListItem(dict):
             return cls({"label": list_item})
         return cls(list_item or {})
 
-    def hls(self, url, properties=None, drm=None):
+    def hls(self, url, properties=None, drm=None, fixed_res=True):
         return self._adaptive(
-            url, "application/vnd.apple.mpegurl", "hls", drm=drm, properties=properties
+            url,
+            "application/vnd.apple.mpegurl",
+            "hls",
+            drm=drm,
+            properties=properties,
+            fixed_res=fixed_res,
         )
 
-    def mpd(self, url, properties=None, drm=None):
+    def mpd(self, url, properties=None, drm=None, fixed_res=True):
         return self._adaptive(
-            url, "application/dash+xml", "mpd", drm=drm, properties=properties
+            url,
+            "application/dash+xml",
+            "mpd",
+            drm=drm,
+            properties=properties,
+            fixed_res=fixed_res,
         )
 
     @classmethod
@@ -54,19 +64,26 @@ class ListItem(dict):
     def _check_inputstream(protocol, drm=None):
         return True
 
-    def _adaptive(self, url, mimetype, protocol, drm=None, properties=None):
+    def _adaptive(
+        self, url, mimetype, protocol, drm=None, properties=None, fixed_res=True
+    ):
         if not self._check_inputstream(protocol, drm=drm):
             raise RuntimeError(f"InputStream Adaptive ({protocol}) is not available.")
+
+        default_props = (
+            {"inputstream.adaptive.stream_selection_type": "fixed-res"}
+            if fixed_res
+            else {}
+        )
 
         self.update(
             path=url,
             mimetype=mimetype,
             contentlookup=False,
-            properties={
-                **(self.get("properties") or {}),
-                **(properties or {}),
-                "inputstream": "inputstream.adaptive",
-            },
+            properties=default_props
+            | (self.get("properties") or {})
+            | (properties or {})
+            | {"inputstream": "inputstream.adaptive"},
         )
         return self
 
