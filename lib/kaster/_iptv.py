@@ -14,9 +14,7 @@ TIMEOUT = 30
 
 def _build_channel(item, url, addon_name, addon_icon, route_props):
     item_props = {
-        k: v
-        for k, v in (item.get("properties") or {}).items()
-        if v is not None
+        k: v for k, v in (item.get("properties") or {}).items() if v is not None
     }
     props = route_props | item_props
     art = item.get("art") or {}
@@ -29,10 +27,7 @@ def _build_channel(item, url, addon_name, addon_icon, route_props):
         "name": name,
         "url": url,
         "logo": str(
-            props.get("iptv.logo")
-            or art.get("icon")
-            or art.get("thumb")
-            or addon_icon
+            props.get("iptv.logo") or art.get("icon") or art.get("thumb") or addon_icon
         ),
         "group": f"{addon_name};{sub_group}" if sub_group else addon_name,
         "radio": str(props.get("iptv.radio", "")).lower() == "true",
@@ -101,8 +96,8 @@ def _export_one(xbmc, get_profile, addon_id, timeout=TIMEOUT):
         target=_jsonrpc,
         args=(
             xbmc,
-            "Addons.ExecuteAddon",
-            {"addonid": addon_id, "params": ["iptv"], "wait": True},
+            "Files.GetDirectory",
+            {"directory": f"plugin://{addon_id}/?iptv"},
         ),
         daemon=True,
     )

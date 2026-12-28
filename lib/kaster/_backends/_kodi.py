@@ -209,22 +209,25 @@ def run_script(route, query):
 
 
 def run(default_route):
-    if sys.argv[1:2] == ["iptv"]:
+    plugin_url = sys.argv[0] if sys.argv else ""
+    handle = get_handle()
+    query_string = sys.argv[2] if len(sys.argv) > 2 else ""
+    clean_qs = query_string.removeprefix("?")
+
+    if clean_qs == "iptv":
         try:
             _iptv.run(get_info("id"), get_info("name"), get_info("icon"), get_profile())
         except Exception:
             log(f"IPTV export failed:\n{traceback.format_exc().rstrip()}", LOG_ERROR)
+        finally:
+            if handle >= 0:
+                xbmcplugin.endOfDirectory(handle, succeeded=True)
         return
-
-    plugin_url = sys.argv[0] if sys.argv else ""
-    handle = get_handle()
-    query_string = sys.argv[2] if len(sys.argv) > 2 else ""
 
     route = None
     query = None
 
     try:
-        clean_qs = query_string.removeprefix("?")
         route, query = _routes.parse_query(clean_qs, default_route)
 
         if route.kind == _routes.KIND_FOLDER:
