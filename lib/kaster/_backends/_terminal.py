@@ -5,7 +5,7 @@ import json
 import os
 import sys
 
-from .. import _items, _routes
+from .. import _iptv, _items, _routes
 
 LOG_DEBUG = "DEBUG"
 LOG_INFO = "INFO"
@@ -94,6 +94,13 @@ def run_script(route, query):
 
 
 def run(default_route):
+    if sys.argv[1:2] == ["iptv"]:
+        payload = _iptv.run(
+            get_info("id"), get_info("name"), get_info("icon"), get_profile()
+        )
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        return
+
     query_string = sys.argv[1] if len(sys.argv) > 1 else ""
     clean_qs = query_string.removeprefix("?")
     route, query = _routes.parse_query(clean_qs, default_route)

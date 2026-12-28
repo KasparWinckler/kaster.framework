@@ -12,7 +12,7 @@ import xbmcgui
 import xbmcplugin
 import xbmcvfs
 
-from .. import _items, _routes
+from .. import _iptv, _items, _routes
 
 LOG_DEBUG = xbmc.LOGDEBUG
 LOG_INFO = xbmc.LOGINFO
@@ -209,6 +209,13 @@ def run_script(route, query):
 
 
 def run(default_route):
+    if sys.argv[1:2] == ["iptv"]:
+        try:
+            _iptv.run(get_info("id"), get_info("name"), get_info("icon"), get_profile())
+        except Exception:
+            log(f"IPTV export failed:\n{traceback.format_exc().rstrip()}", LOG_ERROR)
+        return
+
     plugin_url = sys.argv[0] if sys.argv else ""
     handle = get_handle()
     query_string = sys.argv[2] if len(sys.argv) > 2 else ""

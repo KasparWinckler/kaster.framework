@@ -10,7 +10,7 @@ _THIRD_PARTY_DIR = os.path.abspath(
 if _THIRD_PARTY_DIR not in sys.path:
     sys.path.insert(0, _THIRD_PARTY_DIR)
 
-from . import _routes
+from . import _iptv, _routes
 from ._http_cache import HttpCache
 from ._items import Folder, ListItem
 from ._routes import Route, RouteError
@@ -73,16 +73,20 @@ def addon_item(item, addon_id=""):
     return base
 
 
-def folder(route_id=None):
-    return _routes.route(_routes.KIND_FOLDER, route_id)
+def export_iptv(addon_id=None, timeout=_iptv.TIMEOUT):
+    return _iptv.collect(get_profile, addon_id=addon_id, timeout=timeout)
 
 
-def playable(route_id=None):
-    return _routes.route(_routes.KIND_PLAYABLE, route_id)
+def folder(route_id=None, *, iptv=None):
+    return _routes.route(_routes.KIND_FOLDER, route_id, iptv=iptv)
 
 
-def script(route_id=None):
-    return _routes.route(_routes.KIND_PATH, route_id)
+def playable(route_id=None, *, iptv=None):
+    return _routes.route(_routes.KIND_PLAYABLE, route_id, iptv=iptv)
+
+
+def script(route_id=None, *, iptv=None):
+    return _routes.route(_routes.KIND_PATH, route_id, iptv=iptv)
 
 
 __all__ = [
@@ -99,6 +103,7 @@ __all__ = [
     "RouteError",
     "addon_item",
     "check_inputstream",
+    "export_iptv",
     "folder",
     "get_handle",
     "get_info",

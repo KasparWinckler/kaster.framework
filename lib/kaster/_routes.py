@@ -17,12 +17,30 @@ class RouteError(Exception):
     pass
 
 
+def _normalize_iptv(iptv):
+    if not iptv:
+        return None
+    if iptv is True:
+        return {}
+
+    normalized = {}
+    for key, value in iptv.items():
+        if value is None:
+            continue
+        prop_key = key if key.startswith("iptv.") else f"iptv.{key}"
+        normalized[prop_key] = (
+            "true" if value is True else ("false" if value is False else str(value))
+        )
+    return normalized
+
+
 @dataclass(frozen=True)
 class Route:
     route_id: str
     kind: str
     target: object
     qargs: tuple
+    iptv: dict | None = None
 
     def __str__(self):
         args = ", ".join(self.qargs)
@@ -133,9 +151,15 @@ def resolve_route(route):
     raise RouteError(f"Unknown route '{route}'.")
 
 
-def route(kind, route_id=None):
+def iptv_routes():
+    return [r for r in _ROUTES.values() if r.iptv is not None]
+
+
+def route(kind, route_id=None, *, iptv=None):
     if callable(route_id):
-        return route(kind)(route_id)
+        return route(kind, iptv=iptv)(route_id)
+
+    normalized_iptv = _normalize_iptv(iptv)
 
     def register(target):
         resolved_id = target.__name__ if route_id is None else route_id
@@ -148,6 +172,7 @@ def route(kind, route_id=None):
             kind=kind,
             target=target,
             qargs=_get_qargs(target, kind),
+            iptv=normalized_iptv,
         )
         _ROUTES[resolved_id] = route
         target.route = route
