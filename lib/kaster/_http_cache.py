@@ -4,6 +4,7 @@
 import os
 
 import requests_cache
+import ua_generator
 
 
 class HttpCache(requests_cache.CachedSession):
@@ -19,6 +20,8 @@ class HttpCache(requests_cache.CachedSession):
             cache_control=cache_control,
             **kwargs,
         )
+        if not any(k.lower() == "user-agent" for k in (kwargs.get("headers") or {})):
+            self.headers.update(ua_generator.generate().headers.get())
 
     def __exit__(self, exc_type, exc_val, exc_tb):
         try:
