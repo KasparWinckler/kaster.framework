@@ -13,6 +13,7 @@ class HttpCache(requests_cache.CachedSession):
     def __init__(
         self, name="http_cache", expire_after=600, cache_control=True, **kwargs
     ):
+        headers = kwargs.pop("headers", None) or {}
         cache_path = os.path.join(self._get_profile(), name)
         super().__init__(
             cache_name=cache_path,
@@ -20,8 +21,9 @@ class HttpCache(requests_cache.CachedSession):
             cache_control=cache_control,
             **kwargs,
         )
-        if not any(k.lower() == "user-agent" for k in (kwargs.get("headers") or {})):
+        if not any(k.lower() == "user-agent" for k in headers):
             self.headers.update(ua_generator.generate().headers.get())
+        self.headers.update(headers)
 
     def __exit__(self, exc_type, exc_val, exc_tb):
         try:
