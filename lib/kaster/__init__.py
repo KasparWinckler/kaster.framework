@@ -45,7 +45,7 @@ set_setting = _backend.set_setting
 
 _INFOTAG_PLOTS = {
     "videoinfotag": "plot",
-    "musicinfotag": "comment",
+    "musicinfotag": "title",
     "gameinfotag": "overview",
 }
 
